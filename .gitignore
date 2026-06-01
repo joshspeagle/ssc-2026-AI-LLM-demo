@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# LaTeX build artifacts
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/build*.log
+paper/b4.log
+paper/b5.log
+paper/bibtex.log

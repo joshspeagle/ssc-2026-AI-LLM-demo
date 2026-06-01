@@ -1,0 +1,520 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[round]{natbib}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+\usepackage{xcolor}
+
+\graphicspath{{../results/figures/}}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\newcommand{\err}{\mathrm{err}}
+\newcommand{\TV}{\mathrm{TV}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\one}{\mathbf{1}}
+\newcommand{\ca}{c_\alpha}
+\newcommand{\dbaci}{\textsc{DB-ACI}}
+\newcommand{\aci}{\textsc{ACI}}
+
+\title{\bf How Often Must a Prediction Interval Change?\\
+Stable Online Conformal Prediction}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.5em}
+\begin{center}\small (Working draft)\end{center}
+
+\begin{abstract}
+Online conformal prediction methods such as adaptive conformal inference (ACI) and its
+descendants guarantee long-run coverage on arbitrary, drifting data streams by nudging the
+prediction-interval radius every round. A side effect, well known as folklore but never
+treated as a design target, is that the emitted interval \emph{never stops moving}: even on a
+perfectly stationary stream its width performs a random walk, and a learning rate large enough
+to track real drift makes the jitter worse. In deployment every change of the interval has a
+cost---alarm fatigue, churning risk limits, repeated re-planning---so an interval that
+flickers at every step is undesirable even when its coverage is perfect.
+We formalize the \emph{temporal stability}, or churn, of an online conformal predictor as a
+quantity to be controlled jointly with coverage, and introduce \dbaci{} (Deadband-ACI), a
+one-line modification that keeps an internal ACI integrator but only \emph{emits} a new
+interval when the integrator has drifted past a deadband of half-width~$\delta$. We prove that
+\dbaci{} retains ACI's exact, distribution-free finite-sample coverage guarantee for every
+$\delta$ (the deadband is invisible to the coverage bookkeeping), while changing the interval
+at most $\min(1+\eta\ca T/\delta,\ \TV(g)/\delta)$ times instead of $T$ times, with total
+variation no larger than that of its own internal integrator. We complement these deterministic
+guarantees with a simple but, to our knowledge, previously unstated \emph{lower bound}: under
+drift of path length~$V$, any online predictor that changes its interval at most $N$ times must
+incur worst-case tracking error $\ge V/(2(N+1))$---stability and adaptivity are in irreducible
+tension---so a region of (few changes, high accuracy) is unattainable for \emph{every} method.
+On controlled simulations (where the deterministic bounds are verified to never be violated
+across hundreds of configurations) and on a real hourly electricity-load series, \dbaci{}
+matches ACI's coverage, interval width and local coverage---and is competitive with
+Conformal-PID, DtACI and SF-OGD---while reducing the number of interval changes by one to two
+orders of magnitude (e.g.\ from once per hour to once per three days).
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+
+Conformal prediction \citep{vovk2005algorithmic,lei2018distribution,romano2019cqr} turns any
+point predictor into a set predictor with finite-sample coverage. In time series and other
+online settings the data are not exchangeable \citep{barber2023nexcp}, and a now-large
+literature adapts the calibration online so that coverage holds despite arbitrary distribution
+shift. The seminal method is adaptive conformal
+inference \citep[ACI;][]{gibbs2021aci}, which treats the miscoverage level as a quantity to be
+tracked by online gradient descent: after each round it nudges the interval radius up if the
+last point was missed and down if it was covered. ACI and its descendants---DtACI
+\citep{gibbs2022dtaci}, AgACI \citep{zaffran2022agaci}, Conformal-PID
+\citep{angelopoulos2023pid}, strongly-adaptive online CP \citep[SAOCP;][]{bhatnagar2023saocp},
+decaying step sizes \citep{angelopoulos2024decaying}, and parameter-free variants
+\citep{podkopaev2024betting,liu2026upocp}---deliver strong long-run coverage guarantees on
+adversarial streams.
+
+\paragraph{The churn problem.} All of these methods share a structural feature: they move the
+emitted interval \emph{every round}. ACI's update $q_{t+1}=q_t+\eta(\err_t-\alpha)$ changes the
+radius by $\pm\eta$ at every step, so $\err_t\in\{0,1\}\ne\alpha$ guarantees the interval is
+never held fixed. On a stationary stream the radius therefore performs a mean-reverting random
+walk and the width jitters indefinitely; and because tracking genuine drift requires a
+\emph{large} step $\eta$, the jitter only worsens when adaptivity is needed
+(Figure~\ref{fig:traj}). This instability is acknowledged informally throughout the
+literature, but it has never been formalized or controlled. Yet in practice every change of a
+prediction interval is costly: a monitoring system that re-issues an alarm band hourly induces
+fatigue; a risk system whose capital requirement flickers must re-hedge; a controller whose
+safety margin oscillates must re-plan. A decision maker often prefers an interval that is
+\emph{stable}---changing rarely, and only when the data genuinely demand it---provided coverage
+is not sacrificed.
+
+\paragraph{Contributions.} We make interval stability a first-class objective for online
+conformal prediction.
+\begin{enumerate}
+\item \textbf{A controlled quantity and a method.} We define the churn of an online predictor
+as the number of interval changes $N_T$ and the total variation $\TV(q)$ of the emitted radius,
+and introduce \dbaci{} (Section~\ref{sec:method}): keep ACI's integrator, but emit a new
+interval only when the integrator has moved past a deadband of half-width $\delta$. It is a
+one-line, $O(1)$-per-step wrapper around any quantile tracker.
+\item \textbf{Coverage is preserved exactly.} Theorem~\ref{thm:cov}: for \emph{every}
+$\delta\ge0$ and \emph{every} sequence, \dbaci{} satisfies the same deterministic,
+distribution-free finite-sample coverage bound as ACI. The deadband is invisible to the
+coverage bookkeeping because the integrator still integrates the realized errors.
+\item \textbf{A deterministic stability guarantee.} Theorem~\ref{thm:stab}: \dbaci{} changes
+the interval at most $\min(1+\eta\ca T/\delta,\ \TV(g)/\delta)$ times---versus $T$ for
+ACI---with total variation no larger than that of its own internal integrator.
+\item \textbf{A tradeoff lower bound.} Theorem~\ref{thm:lb}: under drift of path length $V$,
+\emph{any} online predictor with at most $N$ interval changes suffers worst-case tracking
+error $\ge V/(2(N+1))$. Stability and adaptivity cannot both be free; the single knob $\delta$
+moves \dbaci{} along this changes-vs-accuracy tradeoff (matching baseline accuracy at far fewer
+changes, though it does not approach the bound itself---see the Remark after
+Theorem~\ref{thm:lb}).
+\item \textbf{Verification.} On simulations with known ground truth the deterministic bounds
+are checked to hold across hundreds of configurations, and on a real electricity-load series
+\dbaci{} matches strong baselines on coverage, width and local coverage while cutting interval
+changes by $80$--$140\times$ (Section~\ref{sec:exp}).
+\end{enumerate}
+
+\noindent\emph{Scope and honesty.} We label rigour carefully. Theorems~\ref{thm:cov},
+\ref{thm:stab} and the lower bound in Theorem~\ref{thm:lb} are fully rigorous and
+distribution-free. Proposition~\ref{prop:chatter} (stationary chatter rate) and \dbaci{}'s
+empirical near-baseline accuracy at far fewer changes are supported by a stationarity
+/ density-margin condition and confirmed numerically; we do not over-claim them. In
+particular we do \emph{not} claim \dbaci{} approaches the lower bound of
+Theorem~\ref{thm:lb}---its accuracy is floored by the base tracker's lag, as is every per-round
+method's.
+
+\section{Setup and background}\label{sec:setup}
+
+At each round $t=1,2,\dots$ a predictor observes a covariate $x_t$, emits a prediction set, then
+observes the response $y_t$. Through a nonconformity score $s(x,y)$ (e.g.\ $|y-\hat\mu(x)|$ for
+a point forecaster $\hat\mu$) the set is a threshold set
+$C_t=\{y: s(x_t,y)\le q_t\}$, with scalar radius $q_t$; for the absolute-residual score this is
+the interval $\hat\mu(x_t)\pm q_t$ of width $2q_t$. Writing $S_t=s(x_t,y_t)$ for the realized
+score, the miscoverage indicator is $\err_t=\one\{S_t>q_t\}=\one\{y_t\notin C_t\}$. The target
+miscoverage is $\alpha\in(0,1)$ and we set $\ca:=\max(\alpha,1-\alpha)$. We assume scores lie in
+a range $[0,B]$ (used only to bound iterates; no distributional assumption is made on how the
+$S_t$ are generated---they may be adversarial).
+
+\paragraph{ACI.} Adaptive conformal inference \citep{gibbs2021aci} updates the radius by online
+(sub)gradient descent \citep{zinkevich2003ogd} on the pinball loss whose minimizer is the
+conditional $(1-\alpha)$ quantile:
+\begin{equation}\label{eq:aci}
+q_{t+1}=q_t+\eta\,(\err_t-\alpha),\qquad \err_t=\one\{S_t>q_t\}.
+\end{equation}
+Telescoping \eqref{eq:aci} gives the well-known deterministic guarantee
+$\big|\tfrac1T\sum_{t\le T}\err_t-\alpha\big|=|q_{T+1}-q_1|/(\eta T)$, which is $O(1/(\eta T))$
+whenever the radius stays bounded. The price is that
+$|q_{t+1}-q_t|=\eta|\err_t-\alpha|>0$ for \emph{every} $t$: ACI changes the interval $T-1$ times
+with total variation $\TV(q)=\eta\sum_t|\err_t-\alpha|$.
+
+\section{Method: Deadband-ACI}\label{sec:method}
+
+\dbaci{} separates \emph{bookkeeping} from \emph{emission}. It maintains an internal integrator
+$g_t$ that runs exactly ACI's recursion on the realized errors, but the \emph{emitted} radius
+$q_t$ is held fixed until $g_t$ has drifted away from it by at least the deadband $\delta$, at
+which point $q_t$ snaps to $g_t$.
+
+\begin{algorithm}[h]
+\caption{Deadband-ACI (\dbaci{})}\label{alg:dbaci}
+\begin{algorithmic}[1]
+\State \textbf{input:} step $\eta>0$, deadband $\delta\ge0$, init $q_{\mathrm{init}}\in[0,B]$
+\State $g\gets q_{\mathrm{init}}$;\quad $q\gets q_{\mathrm{init}}$
+\For{$t=1,2,\dots$}
+  \State emit interval with radius $q$; observe $S_t$;\quad
+         $\err_t\gets\one\{S_t>q\}$
+  \State $g\gets g+\eta(\err_t-\alpha)$ \Comment{integrator (same as ACI)}
+  \If{$|g-q|\ge\delta$} $q\gets g$ \Comment{snap}
+  \Else{}\ hold $q$ \Comment{deadband}
+  \EndIf
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+Setting $\delta=0$ recovers ACI exactly. The method costs $O(1)$ time and memory per step and
+wraps any base tracker (replacing the integrator by a Conformal-PID controller gives a
+\textsc{DB-PID} variant). The single new knob $\delta$ trades stability against responsiveness.
+The key structural fact, used throughout, is the invariant $|g_t-q_t|<\delta$ for all $t$ (when
+$\delta>0$): on a snap the gap is $0$, and a hold occurs precisely when the gap is below
+$\delta$.
+
+\section{Theory}\label{sec:theory}
+
+Throughout, $g_t$ is the internal integrator and $q_t$ the emitted radius of
+Algorithm~\ref{alg:dbaci}. Proofs are in Appendix~\ref{app:proofs}; all deterministic claims
+are additionally checked by an automated test suite over stationary, drifting, change-point and
+adversarial sequences.
+
+\begin{lemma}[Self-bounding]\label{lem:self}
+If $S_t\in[0,B]$ for all $t$ and $q_{\mathrm{init}}\in[0,B]$ (the same $B$), then
+$g_t\in[-(\delta+\eta\ca),\,B+\delta+\eta\ca]$ for all $t$; hence the realized range
+$R:=\max_t g_t-\min_t g_t\le B+2\delta+2\eta\ca$.
+\end{lemma}
+
+\begin{theorem}[Coverage: deterministic, distribution-free, anytime]\label{thm:cov}
+For every $\delta\ge0$ and every score sequence, and for all $1\le t\le T$,
+\[
+\frac1t\sum_{s=1}^{t}\err_s-\alpha=\frac{g_{t+1}-g_1}{\eta t},
+\qquad\text{hence}\qquad
+\Big|\frac1t\sum_{s\le t}\err_s-\alpha\Big|\ \le\ \frac{B+2\delta+2\eta\ca}{\eta t}.
+\]
+This is identical to ACI's bound up to the additive $2\delta/(\eta t)$, which vanishes in the
+rate. In particular \dbaci{} inherits ACI's $O(1/(\eta T))$ coverage gap for every deadband.
+\end{theorem}
+
+The point of Theorem~\ref{thm:cov} is that the deadband is invisible to coverage: although the
+errors $\err_t$ are produced by the held (deadbanded) radius, the integrator $g$ sums exactly
+those errors, so the telescoping identity is untouched.
+
+\begin{theorem}[Stability: deterministic]\label{thm:stab}
+Let $N_T=\#\{t<T: q_{t+1}\ne q_t\}$ and $\TV(q)=\sum_{t<T}|q_{t+1}-q_t|$. For $\delta>0$:
+\begin{enumerate}\itemsep1pt
+\item[(a)] consecutive changes are at least $\delta/(\eta\ca)$ rounds apart, so
+$N_T\le 1+\eta\ca T/\delta$;
+\item[(b)] $N_T\le \TV(g)/\delta$, where $\TV(g)=\eta\sum_{t<T}|\err_t-\alpha|$ (data-adaptive,
+tighter when $g$ does not chatter);
+\item[(c)] $\TV(q)\le\TV(g)$: the emitted radius never varies more than ACI's integrator;
+\item[(d)] every nonzero jump satisfies $\delta\le|q_{t+1}-q_t|\le\delta+\eta\ca$.
+\end{enumerate}
+By contrast ACI has $N_T=T-1$ and $\TV(q)=\TV(g)$.
+\end{theorem}
+
+\begin{proposition}[Stationary chatter rate; informal]\label{prop:chatter}
+Suppose on a window the scores are i.i.d.\ with density $f$ and $f(q^\ast)>0$ at the operating
+quantile $q^\ast$. Then $g$ is a constant-step stochastic-approximation recursion with
+stationary fluctuation scale $\sigma_\eta=\Theta(\sqrt\eta)$ and, in fact,
+$\sigma_\eta^2\approx \eta\,\alpha(1-\alpha)/(2f(q^\ast))$. Setting $\delta=\kappa\sigma_\eta$,
+each emitted change re-centres the deadband on the held value; an off-centre hold then
+experiences a mean-field restoring drift that forces the next snap in $O(\delta/(\eta f(q^\ast)))$
+rounds. The per-round change rate is therefore
+$\Theta(\eta f(q^\ast)/\delta)=\Theta(\sqrt\eta\,f(q^\ast)/\kappa)$, a \emph{power-law}
+$\sim 1/\kappa$ suppression (not exponential), so the expected number of changes over a
+stationary stretch of length $L$ is $\Theta(L/\kappa)$.
+\end{proposition}
+
+We emphasize the honest form of Proposition~\ref{prop:chatter}: an earlier analysis suggested a
+super-polynomial ($e^{-\kappa^2/2}$, Ornstein--Uhlenbeck) suppression, but simulation shows the
+rate decays only polynomially, $\sim 1/\kappa$ (Figure~\ref{fig:tradeoff}, right; measured
+log--log slope $\approx-0.82$). The variance formula, by contrast, is the standard
+constant-step result and matches simulation closely (relative error $0.6\%$ on the exponential
+stream used here; $\lesssim2\%$ across densities). The polynomial law already suffices: at
+moderate $\kappa$ it yields the one-to-two order-of-magnitude reductions we observe.
+
+\begin{theorem}[Coverage--stability tradeoff: a lower bound]\label{thm:lb}
+Let $q^\ast_t$ be the per-round coverage-optimal threshold with path length
+$V=\sum_t|q^\ast_t-q^\ast_{t-1}|$, and assume a local one-sided margin
+$|\,\mathbb{P}(S_t>q)-\alpha\,|\ge f_{\min}|q-q^\ast_t|$ near $q^\ast_t$. Consider $q^\ast_t$ a
+ramp rising by $V$. Then \emph{any} online predictor whose emitted radius is piecewise constant
+with at most $N+1$ levels ($\le N$ changes) satisfies
+\[
+\max_t|q_t-q^\ast_t|\ \ge\ \frac{V}{2(N+1)},
+\qquad\text{hence}\qquad
+\max_t|\alpha-\mathbb{P}(S_t>q_t)|\ \ge\ \frac{f_{\min}V}{2(N+1)}.
+\]
+The bound holds for every predictor, so the region of (few changes, low error) below it is
+unattainable: halving the number of changes can at best halve the achievable accuracy under
+drift. \dbaci{}, sweeping $\delta$, stays in the attainable region and matches the per-round
+baselines' accuracy at one-to-two orders of magnitude fewer changes
+(Figure~\ref{fig:tradeoff}); it does not approach the bound itself (see Remark).
+\end{theorem}
+
+\begin{remark}
+The lower bound is the rigorous part of Theorem~\ref{thm:lb} (a pigeonhole argument; the
+factor $\tfrac12$ is tight). We do \emph{not} claim a matching deterministic upper bound of the
+form ``$\text{error}\times\text{changes}=\Theta(V)$ across all $\delta$'': the base tracker has
+a $\delta$-independent lag floor, so the product is not $\delta$-invariant, and \dbaci{}'s
+tracking error stays well above the bound (a factor that grows as $\delta$ shrinks). The honest,
+verified statement is the lower bound itself plus the empirical observation that \dbaci{}
+matches the per-round baselines' accuracy at one-to-two orders of magnitude fewer changes.
+\end{remark}
+
+\section{Related work}\label{sec:related}
+
+\paragraph{Online conformal prediction.} ACI \citep{gibbs2021aci} and its many descendants
+remove the need for a tuned step or learning rate (DtACI \citep{gibbs2022dtaci}, AgACI
+\citep{zaffran2022agaci}, parameter-free variants \citep{podkopaev2024betting,liu2026upocp}),
+add integral/derivative control (Conformal-PID \citep{angelopoulos2023pid}), guarantee coverage
+on every sub-interval (SAOCP \citep{bhatnagar2023saocp}), give static-efficiency
+\citep{srinivas2025efficiency} or minimax regret guarantees under drift
+\citep{liang2026minimax}, clarify the regret--coverage link \citep{ramalingam2025noregret},
+co-optimize interval centre and width for sharper conditional coverage
+\citep{su2026cocp}, or exploit residual structure for sharper widths (SPCI \citep{xu2023spci},
+EnbPI \citep{xu2021enbpi}). The residual-modelling methods are complementary to ours---a
+deadband could wrap their width estimates. All of these update and re-emit the interval every
+round; \emph{none} treats the temporal stability of the emitted interval as an objective. Our
+coverage guarantee is
+the standard ACI telescoping bound \citep{gibbs2021aci,angelopoulos2024decaying}; our
+contribution is showing it survives the deadband and pairing it with stability guarantees.
+
+\paragraph{What ``stable'' means here.} \citet{ndiaye2022stable} study \emph{algorithmic}
+stability---insensitivity of the conformal set to a single training point---a different notion
+from our \emph{temporal} stability (how often the emitted interval changes over time). Our
+deadband is an instance of low-switching online learning \citep{cesabianchi2013switching}; to
+our knowledge it has not been brought to conformal prediction, where the interaction with the
+distribution-free coverage guarantee is the crux.
+
+\section{Experiments}\label{sec:exp}
+
+We implement \dbaci{} and the baselines ACI \citep{gibbs2021aci}, Conformal-PID
+\citep{angelopoulos2023pid}, DtACI \citep{gibbs2022dtaci} and the scale-free OGD base learner of
+SAOCP \citep[SF-OGD;][]{bhatnagar2023saocp} from scratch, sharing one online harness so all
+methods see identical score streams.\footnote{We benchmark SF-OGD, the scale-free OGD
+\emph{base learner} of SAOCP, not the full strongly-adaptive aggregation; the sub-interval
+coverage guarantee of \citet{bhatnagar2023saocp} is a property of complete SAOCP, which we do
+not implement. SF-OGD is therefore a base-learner reference point, not a test of SAOCP's
+strong adaptivity.} Code and a 956-case test suite reproduce every number and
+figure. Unless noted, $\alpha=0.1$.
+
+\subsection{Simulation: ground truth and verification}
+We use exponential scores $S_t\sim\mathrm{Exp}(\text{mean}=\text{scale}_t)$, for which the true
+threshold $q^\ast_t=\text{scale}_t\cdot(-\ln\alpha)$ and its path length are known in closed
+form. Table~\ref{tab:synth} reports stationary, smooth-drift and change-point regimes with a
+matched step $\eta=0.5$ and \dbaci{} deadband $\delta=2$. In all three, \dbaci{} matches ACI's
+coverage \emph{and} mean width \emph{and} worst-window (local) coverage, while reducing interval
+changes from $\approx2\times10^4$ to $\approx150$ (a $115$--$140\times$ reduction) and cutting
+the width total variation by roughly $5$--$6\times$ (to about one-fifth of ACI's).
+Figure~\ref{fig:traj} shows why: under
+change-points \dbaci{} tracks the optimal threshold but emits a piecewise-constant radius,
+whereas ACI jitters continuously. Figure~\ref{fig:running} confirms all methods hold nominal
+rolling coverage.
+
+\begin{table}[t]\centering\small
+\caption{Simulation ($\alpha=0.1$, $\eta=0.5$, \dbaci{} $\delta=2$, $T=2\times10^4$). \dbaci{}
+matches coverage/width/local-coverage at $\sim100\times$ fewer interval changes. ``wwErr'' is
+the worst-window miscoverage error (window $500$).}\label{tab:synth}
+\begin{tabular}{llrrrrr}
+\toprule
+regime & method & coverage & width & \#changes & width-TV & wwErr\\
+\midrule
+stationary & ACI & 0.899 & 14.03 & 19999 & 3611.9 & 0.024\\
+ & Conformal-PID & 0.900 & 14.42 & 19999 & 3649.5 & 0.018\\
+ & DtACI & 0.893 & 13.52 & 19999 & 1296.2 & 0.066\\
+ & SF-OGD & 0.899 & 13.85 & 19999 & 862.9 & 0.030\\
+ & \textbf{\dbaci{}} & 0.899 & 14.30 & \textbf{173} & \textbf{722.0} & 0.030\\
+\midrule
+smooth drift & ACI & 0.899 & 21.09 & 19999 & 3615.1 & 0.050\\
+ & \textbf{\dbaci{}} & 0.899 & 20.95 & \textbf{143} & \textbf{598.5} & 0.046\\
+\midrule
+change-point & ACI & 0.898 & 26.00 & 19999 & 3635.9 & 0.068\\
+ & Conformal-PID & 0.900 & 27.66 & 19999 & 3763.3 & 0.042\\
+ & DtACI & 0.886 & 24.19 & 19999 & 2276.8 & 0.112\\
+ & SF-OGD & 0.891 & 25.08 & 19999 & 1311.2 & 0.186\\
+ & \textbf{\dbaci{}} & 0.898 & 26.20 & \textbf{162} & \textbf{682.6} & 0.070\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The deterministic bounds are never violated.} Across $432$ configurations
+(four stream types $\times$ four seeds $\times$ three $\alpha$ $\times$ three $\eta$ $\times$
+three $\delta$) the realized coverage gap never exceeds the Theorem~\ref{thm:cov} bound
+(maximum ratio $0.44$) and the realized change count never exceeds the Theorem~\ref{thm:stab}
+bound (maximum ratio $0.22$); see Figure~\ref{fig:verif}.
+
+\paragraph{The stability frontier.} Sweeping $\delta$ traces a Pareto frontier
+(Figure~\ref{fig:pareto}): \dbaci{} reaches baseline-level width and worst-window coverage at
+$\sim10^2$ changes, while all per-round baselines sit at $\sim2\times10^4$. The stationary
+chatter rate decays as a power law $\sim1/\kappa$ in the deadband $\kappa=\delta/\sigma_\eta$
+(Figure~\ref{fig:tradeoff}, right), and \dbaci{}'s tracking error---like every per-round
+method's---stays in the attainable region above the Theorem~\ref{thm:lb} lower bound, separated
+from it by the base tracker's $\delta$-independent lag floor (Figure~\ref{fig:tradeoff}, left).
+
+\subsection{Real data: hourly electricity load}
+We use the hourly ``high useful load'' (HUFL) series of the ETT electricity-transformer dataset
+\citep{zhou2021informer} ($T\approx1.74\times10^4$ hours over two years), a seasonal-naive
+($24$h) base forecaster, and the absolute-residual score. Table~\ref{tab:real} and the headline
+Figure~\ref{fig:hero} tell the story: \dbaci{} ($\eta=0.3,\delta=1.5$) attains the same coverage
+($0.898$), essentially the same width ($14.6$ vs ACI's $14.3$) and the same worst-window
+coverage as ACI, while changing the interval $211$ times---about \emph{once every three
+days}---versus ACI's $17{,}395$ changes (every hour), an $82\times$ reduction; its width total
+variation is the lowest of all methods. All methods hold nominal rolling coverage
+(Figure~\ref{fig:running}, bottom).
+
+\begin{table}[t]\centering\small
+\caption{Hourly electricity load (ETT/HUFL, $\alpha=0.1$, $\eta=0.3$, \dbaci{} $\delta=1.5$).
+\dbaci{} matches coverage, width and local coverage while changing the interval $\sim0.3$ times
+per day instead of $24$.}\label{tab:real}
+\begin{tabular}{lrrrrrr}
+\toprule
+method & coverage & width & \#changes & changes/day & width-TV & wwErr\\
+\midrule
+ACI & 0.898 & 14.31 & 17395 & 24.0 & 1891.9 & 0.150\\
+Conformal-PID & 0.900 & 17.25 & 17395 & 24.0 & 2204.1 & 0.156\\
+DtACI & 0.890 & 13.54 & 17395 & 24.0 & 1453.1 & 0.162\\
+SF-OGD & 0.896 & 14.02 & 17395 & 24.0 & 683.6 & 0.233\\
+\textbf{\dbaci{}} & 0.898 & 14.63 & \textbf{211} & \textbf{0.29} & \textbf{662.1} & 0.150\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{fig_hero.pdf}
+\caption{Hourly electricity load (a $480$-hour window). \emph{Top:} ACI's interval edges jitter
+every hour. \emph{Bottom:} \dbaci{} holds a piecewise-constant interval that changes only a
+handful of times, at nearly identical coverage.}\label{fig:hero}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{fig_trajectories.pdf}
+\caption{Threshold trajectories under abrupt regime shifts (simulation, true $q^\ast_t$
+dotted). ACI (blue) jitters continuously; \dbaci{} (red) tracks the optimal threshold with a
+piecewise-constant, low-churn radius.}\label{fig:traj}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{fig_pareto.pdf}
+\caption{Coverage- and width-stability frontiers (smooth-drift simulation). Sweeping the single
+knob $\delta$, \dbaci{} reaches baseline-level worst-window coverage and width at $\sim10^2$
+interval changes; per-round baselines are stuck at $\sim2\times10^4$ changes.}\label{fig:pareto}
+\end{figure}
+
+\begin{figure}[t]\centering
+\begin{minipage}{0.6\textwidth}\centering
+\includegraphics[width=\textwidth]{fig_tradeoff.pdf}
+\end{minipage}\hfill
+\begin{minipage}{0.38\textwidth}\centering
+\includegraphics[width=\textwidth]{fig_chatter.pdf}
+\end{minipage}
+\caption{\emph{Left:} the Theorem~\ref{thm:lb} lower bound $V/2(N{+}1)$ carves out an
+unattainable region; no method (including \dbaci{} swept over $\delta$, and all baselines)
+enters it, and \dbaci{} matches baseline accuracy at $\sim100\times$ fewer changes.
+\emph{Right:} stationary chatter rate vs deadband $\kappa$ is a power law $\sim1/\kappa$
+(slope $\approx-0.8$), confirming Proposition~\ref{prop:chatter}.}\label{fig:tradeoff}\label{fig:chatter}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{fig_verification.pdf}
+\caption{Verification over $432$ configurations: the realized coverage gap
+(\emph{left}) and number of interval changes (\emph{right}) never exceed the
+Theorem~\ref{thm:cov}/\ref{thm:stab} bounds (all points below $y=x$).}\label{fig:verif}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.85\textwidth]{fig_running_coverage.pdf}\\
+\includegraphics[width=0.85\textwidth]{fig_real_coverage.pdf}
+\caption{Rolling coverage on the smooth-drift simulation (\emph{top}) and the real electricity
+series (\emph{bottom}): all methods, including \dbaci{}, hold $\approx1-\alpha$.}
+\label{fig:running}\label{fig:realcov}
+\end{figure}
+
+\section{Discussion}\label{sec:disc}
+
+\dbaci{} shows that the temporal instability of online conformal intervals is neither inevitable
+nor in tension with validity: a one-line deadband preserves the exact distribution-free coverage
+guarantee while reducing interval changes by orders of magnitude. The single knob $\delta$
+exposes a coverage-preserving stability--responsiveness tradeoff, and Theorem~\ref{thm:lb} shows
+this tradeoff is fundamental---no method can be both maximally stable and maximally adaptive
+under drift.
+
+\paragraph{Limitations.} (i) Coverage is marginal/long-run, as in ACI; the deadband slightly
+delays local adaptation (the held radius lags the integrator by up to $\delta$), which is the
+intended price of stability and is quantified by $\delta$. (ii) Proposition~\ref{prop:chatter}'s
+chatter rate is a $1/\kappa$ power law established by a diffusion heuristic and simulation, not a
+distribution-free theorem. (iii) Theorem~\ref{thm:lb} provides a rigorous lower bound; \dbaci{}'s
+optimality on it is empirical, with a base-tracker lag floor preventing a clean
+$\delta$-invariant upper bound. (iv) We treat a scalar radius; structured or multivariate sets
+are future work.
+
+\paragraph{Future work.} Wrapping Conformal-PID (\textsc{DB-PID}) to combine the scorecaster's
+sharper widths with stability; an adaptive deadband $\delta_t$ that widens in calm periods and
+tightens at detected change-points; switching-cost-aware variants with an explicit per-change
+penalty; and extensions to classification sets and conformal risk control
+\citep{angelopoulos2024crc}, where ``churn'' of the emitted set is equally consequential.
+
+\appendix
+\section{Proofs}\label{app:proofs}
+
+\begin{proof}[Proof of Lemma~\ref{lem:self}]
+By the invariant $|g_t-q_t|<\delta$. Upper bound: if $g_t>B+\delta$ then $q_t>g_t-\delta>B\ge
+S_t$, so $\err_t=0$ and $g_{t+1}=g_t-\eta\alpha<g_t$; thus $g$ strictly decreases above
+$B+\delta$. Since $g_1=q_{\mathrm{init}}\le B$ and each step moves at most $\eta\ca$
+(as $|\err_t-\alpha|\le\ca$), $g$ can exceed $B+\delta$ only by one step, giving
+$g_{t+1}\le B+\delta+\eta(1-\alpha)\le B+\delta+\eta\ca$. The lower bound is symmetric: if
+$g_t<-\delta$ then $q_t<g_t+\delta<0\le S_t$, so $\err_t=1$ and $g$ increases; the most negative
+value is $\ge-\delta-\eta\alpha\ge-(\delta+\eta\ca)$.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:cov}]
+Summing $g_{s+1}-g_s=\eta(\err_s-\alpha)$ over $s\le t$ telescopes to
+$g_{t+1}-g_1=\eta\sum_{s\le t}(\err_s-\alpha)$; divide by $\eta t$. The deadband affects only
+which $q_s$ is emitted, hence which $\err_s$ is realized, but $g$ integrates exactly those
+$\err_s$, so the identity is exact. Bound $|g_{t+1}-g_1|\le R\le B+2\delta+2\eta\ca$ by
+Lemma~\ref{lem:self}.
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:stab}]
+Write $N:=N_T$ and let the changes occur at $\tau_1<\dots<\tau_N$. A change at $\tau_i$ is a snap, so
+$q_{\tau_i+1}=g_{\tau_i+1}$, and the next snap needs the held value to be left by $\delta$:
+$|g_{\tau_{i+1}+1}-g_{\tau_i+1}|\ge\delta$. Since $|g_{s+1}-g_s|\le\eta\ca$, this requires
+$\tau_{i+1}-\tau_i\ge\delta/(\eta\ca)$; the $N-1$ gaps span $\le T$, giving (a). For (c): the
+emitted values $v_0=q_1,v_i=g_{\tau_i+1}$ satisfy
+$|v_{i+1}-v_i|=|g_{\tau_{i+1}+1}-g_{\tau_i+1}|\le\sum_{s=\tau_i+1}^{\tau_{i+1}}|g_{s+1}-g_s|$ over
+disjoint subintervals, so $\TV(q)=\sum_i|v_{i+1}-v_i|\le\TV(g)$. For (b): each
+$|v_{i+1}-v_i|\ge\delta$, so $N\delta\le\TV(q)\le\TV(g)$. For (d): the lower bound is the snap
+condition; the upper bound is $|g_{\tau+1}-q_\tau|\le|g_\tau-q_\tau|+|g_{\tau+1}-g_\tau|
+<\delta+\eta\ca$ (strict in exact arithmetic).
+\end{proof}
+
+\begin{proof}[Proof of Theorem~\ref{thm:lb} (lower bound)]
+The $N+1$ constant pieces partition $[1,T]$. The ramp's total rise is $V$, so by pigeonhole some
+piece spans a rise $\Delta\ge V/(N+1)$. On that piece $q_t\equiv c$ while $q^\ast_t$ increases by
+$\Delta$; by the triangle inequality $|c-q^\ast_{\text{start}}|+|c-q^\ast_{\text{end}}|\ge\Delta$,
+so one endpoint has $|q_t-q^\ast_t|\ge\Delta/2\ge V/(2(N+1))$. The local margin converts this
+threshold error into the stated coverage error at that round.
+\end{proof}
+
+\small
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\vfill
+\noindent\rule{\linewidth}{0.4pt}\\
+{\footnotesize This draft, including its theory, code, experiments and figures, was produced
+autonomously by an AI agent as a methodological demonstration; all numerical results are
+reproducible from the accompanying code and all cited references were verified against arXiv.}
+
+\end{document}

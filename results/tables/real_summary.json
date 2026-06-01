@@ -1,0 +1,67 @@
+{
+  "ACI": {
+    "method": "ACI",
+    "miscoverage": 0.10157507472982295,
+    "coverage": 0.898424925270177,
+    "coverage_gap": 0.0015750747298229478,
+    "mean_width": 14.314118188089378,
+    "median_width": 14.339999999999359,
+    "n_changes": 17395,
+    "width_tv": 1891.8599999999954,
+    "changes_per_1k": 999.9425155208094,
+    "worst_window_miscov": 0.15,
+    "changes_per_day": 23.998620372499424
+  },
+  "PID": {
+    "method": "PID",
+    "miscoverage": 0.10025293170843873,
+    "coverage": 0.8997470682915613,
+    "coverage_gap": 0.00025293170843872226,
+    "mean_width": 17.247853132136495,
+    "median_width": 15.942147142993251,
+    "n_changes": 17395,
+    "width_tv": 2204.0931163776268,
+    "changes_per_1k": 999.9425155208094,
+    "worst_window_miscov": 0.15595238095238093,
+    "changes_per_day": 23.998620372499424
+  },
+  "DtACI": {
+    "method": "DtACI",
+    "miscoverage": 0.11008277765003449,
+    "coverage": 0.8899172223499655,
+    "coverage_gap": 0.010082777650034486,
+    "mean_width": 13.54321559644422,
+    "median_width": 14.030172528529258,
+    "n_changes": 17395,
+    "width_tv": 1453.0957672329748,
+    "changes_per_1k": 999.9425155208094,
+    "worst_window_miscov": 0.1619047619047619,
+    "changes_per_day": 23.998620372499424
+  },
+  "SF-OGD": {
+    "method": "SF-OGD",
+    "miscoverage": 0.10381696941825708,
+    "coverage": 0.8961830305817429,
+    "coverage_gap": 0.0038169694182570713,
+    "mean_width": 14.020373892769582,
+    "median_width": 14.677034153698997,
+    "n_changes": 17395,
+    "width_tv": 683.5592248661167,
+    "changes_per_1k": 999.9425155208094,
+    "worst_window_miscov": 0.2333333333333333,
+    "changes_per_day": 23.998620372499424
+  },
+  "DB-ACI": {
+    "method": "DB-ACI",
+    "miscoverage": 0.10163255920901357,
+    "coverage": 0.8983674407909864,
+    "coverage_gap": 0.001632559209013562,
+    "mean_width": 14.632598298459579,
+    "median_width": 14.939999999999682,
+    "n_changes": 211,
+    "width_tv": 662.0999999999968,
+    "changes_per_1k": 12.12922510922051,
+    "worst_window_miscov": 0.15,
+    "changes_per_day": 0.29110140262129225
+  }
+}

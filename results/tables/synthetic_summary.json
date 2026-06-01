@@ -1,0 +1,16 @@
+{
+  "alpha": 0.1,
+  "eta": 0.5,
+  "delta_main": 2.0,
+  "verification": {
+    "worst_gap_ratio": 0.4349098410437334,
+    "worst_chg_ratio": 0.21865479259432855
+  },
+  "tradeoff_V": 138.14244136163126,
+  "chatter_loglog_slope": -0.8238591435105144,
+  "variance_check": {
+    "emp": 0.0679109600514643,
+    "formula": 0.06750000000000002,
+    "rel_err": 0.00608829705873006
+  }
+}
